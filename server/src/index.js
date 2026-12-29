@@ -1,0 +1,100 @@
+
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import {
+  recordAdCompletion,
+  getAdCompletionCount
+} from './store.js';
+import { sendVideoToTelegram } from './telegram.js';
+
+const app = express();
+
+app.use(cors());
+app.use(express.json());
+
+app.get('/health', (req, res) => {
+  res.json({
+    ok: true,
+    app: 'Desi Viral Video BD'
+  });
+});
+
+app.post('/api/ads/complete', (req, res) => {
+  const { userId, videoId, providerVerified } = req.body;
+
+  if (!userId || !videoId) {
+    return res.status(400).json({
+      error: 'Missing userId or videoId'
+    });
+  }
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    providerVerified !== true
+  ) {
+    return res.status(403).json({
+      error: 'Ad verification required'
+    });
+  }
+
+  const completedAds = recordAdCompletion(
+    String(userId),
+    String(videoId)
+  );
+
+  res.json({
+    completedAds,
+    requiredAds: 3,
+    unlocked: completedAds >= 3
+  });
+});
+
+app.post('/api/videos/deliver', async (req, res) => {
+  const {
+    userId,
+    videoId,
+    chatId,
+    telegramFileId
+  } = req.body;
+
+  if (!userId || !videoId || !chatId || !telegramFileId) {
+    return res.status(400).json({
+      error: 'Missing required information'
+    });
+  }
+
+  const count = getAdCompletionCount(
+    String(userId),
+    String(videoId)
+  );
+
+  if (count < 3) {
+    return res.status(403).json({
+      error: 'Complete 3 ads first'
+    });
+  }
+
+  try {
+    const message = await sendVideoToTelegram(
+      chatId,
+      telegramFileId,
+      'Your video is ready!'
+    );
+
+    res.json({
+      ok: true,
+      messageId: message.message_id
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: 'Video delivery failed'
+    });
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});
