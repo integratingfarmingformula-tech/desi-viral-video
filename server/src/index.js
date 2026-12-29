@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -22,7 +21,9 @@ const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
 
-// Server health check
+// আপাতত ভিডিওগুলো মেমোরিতে রাখা হবে
+const channelVideos = [];
+
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
@@ -30,7 +31,19 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Record completed advertisement
+// চ্যানেলের ভিডিও লিস্ট
+app.get('/api/videos', (req, res) => {
+  res.json({
+    ok: true,
+    videos: channelVideos.map(video => ({
+      id: video.id,
+      title: video.title,
+      date: video.date
+    }))
+  });
+});
+
+// বিজ্ঞাপন সম্পন্ন
 app.post('/api/ads/complete', (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
@@ -40,7 +53,6 @@ app.post('/api/ads/complete', (req, res) => {
     });
   }
 
-  // This is not a substitute for real ad-network verification.
   if (providerVerified !== true) {
     return res.status(403).json({
       error: 'Ad verification required'
@@ -59,16 +71,15 @@ app.post('/api/ads/complete', (req, res) => {
   });
 });
 
-// Deliver video and schedule deletion
+// ভিডিও পাঠানো
 app.post('/api/videos/deliver', async (req, res) => {
   const {
     userId,
     videoId,
-    chatId,
-    telegramFileId
+    chatId
   } = req.body;
 
-  if (!userId || !videoId || !chatId || !telegramFileId) {
+  if (!userId || !videoId || !chatId) {
     return res.status(400).json({
       error: 'Missing required information'
     });
@@ -85,48 +96,50 @@ app.post('/api/videos/deliver', async (req, res) => {
     });
   }
 
+  const video = channelVideos.find(
+    item => item.id === String(videoId)
+  );
+
+  if (!video) {
+    return res.status(404).json({
+      error: 'Video not found'
+    });
+  }
+
   try {
     const message = await sendVideoToTelegram(
       chatId,
-      telegramFileId,
+      video.fileId,
       'Your video is ready! This video will be deleted after 30 minutes.'
     );
 
-    // Schedule Telegram message deletion after 30 minutes.
     setTimeout(async () => {
       try {
         await deleteTelegramMessage(
           chatId,
           message.message_id
         );
-
-        console.log(
-          `Video message ${message.message_id} deleted`
-        );
+        console.log('Video message deleted');
       } catch (error) {
-        console.error(
-          'Automatic video deletion failed:',
-          error.message
-        );
+        console.error('Delete failed:', error.message);
       }
     }, DELETE_AFTER_MS);
 
-    return res.json({
+    res.json({
       ok: true,
       messageId: message.message_id,
       deleteAfterMinutes: 30
     });
 
   } catch (error) {
-    console.error('Video delivery error:', error.message);
-
-    return res.status(500).json({
+    console.error(error.message);
+    res.status(500).json({
       error: 'Video delivery failed'
     });
   }
 });
 
-// Telegram bot start command
+// Telegram bot
 async function startBot() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
 
@@ -141,21 +154,22 @@ async function startBot() {
 
   while (true) {
     try {
-      const response = await fetch(
-        `https://api.telegram.org/bot${token}/getUpdates?timeout=30&offset=${offset}`
-      );
+      const url =
+        `https://api.telegram.org/bot${token}/getUpdates` +
+        `?timeout=30&offset=${offset}` +
+        `&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D`;
 
+      const response = await fetch(url);
       const data = await response.json();
 
       if (!data.ok) {
-        throw new Error(
-          data.description || 'Telegram polling failed'
-        );
+        throw new Error(data.description || 'Polling failed');
       }
 
       for (const update of data.result) {
         offset = update.update_id + 1;
 
+        // /start command
         const message = update.message;
 
         if (message?.text === '/start') {
@@ -173,20 +187,39 @@ async function startBot() {
             }
           );
         }
+
+        // চ্যানেলে নতুন ভিডিও আপলোড হলে সংগ্রহ
+        const post = update.channel_post;
+
+        if (post?.video) {
+          const videoId = String(post.message_id);
+
+          const alreadyExists = channelVideos.some(
+            video => video.id === videoId
+          );
+
+          if (!alreadyExists) {
+            channelVideos.push({
+              id: videoId,
+              title: post.caption || `Video ${videoId}`,
+              fileId: post.video.file_id,
+              date: post.date
+            });
+
+            console.log('New channel video saved:', videoId);
+          }
+        }
       }
 
     } catch (error) {
       console.error('Bot error:', error.message);
-
-      await new Promise(resolve =>
-        setTimeout(resolve, 5000)
-      );
+      await new Promise(resolve => setTimeout(resolve, 5000));
     }
   }
 }
 
-// Start server
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   startBot();
 });
+
