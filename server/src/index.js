@@ -98,3 +98,44 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
+async function startBot() {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+
+  let offset = 0;
+
+  while (true) {
+    try {
+      const response = await fetch(
+        `https://api.telegram.org/bot${token}/getUpdates?timeout=30&offset=${offset}`
+      );
+      const data = await response.json();
+
+      if (data.ok) {
+        for (const update of data.result) {
+          offset = update.update_id + 1;
+
+          const message = update.message;
+          if (message?.text === '/start') {
+            await fetch(
+              `https://api.telegram.org/bot${token}/sendMessage`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  chat_id: message.chat.id,
+                  text: 'স্বাগতম! Desi Viral Video BD-তে আপনাকে স্বাগতম।'
+                })
+              }
+            );
+          }
+        }
+      }
+    } catch (error) {
+      console.log('Bot error:', error.message);
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+  }
+}
+
+startBot();
