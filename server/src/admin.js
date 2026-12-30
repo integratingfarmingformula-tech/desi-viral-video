@@ -1,21 +1,26 @@
+
 import express from 'express';
 import crypto from 'node:crypto';
+import { pool } from './db.js';
 
 const router = express.Router();
 
-// Temporary in-memory statistics.
-// এগুলো সার্ভার restart হলে reset হবে।
-const stats = {
-  adViews: 0,
-  unlocks: 0
-};
-
-export function recordAdminAdView() {
-  stats.adViews += 1;
+export async function recordAdminAdView() {
+  await pool.query(`
+    INSERT INTO admin_stats (stat_date, ad_views, unlocks)
+    VALUES (CURRENT_DATE, 1, 0)
+    ON CONFLICT (stat_date)
+    DO UPDATE SET ad_views = admin_stats.ad_views + 1
+  `);
 }
 
-export function recordAdminUnlock() {
-  stats.unlocks += 1;
+export async function recordAdminUnlock() {
+  await pool.query(`
+    INSERT INTO admin_stats (stat_date, ad_views, unlocks)
+    VALUES (CURRENT_DATE, 0, 1)
+    ON CONFLICT (stat_date)
+    DO UPDATE SET unlocks = admin_stats.unlocks + 1
+  `);
 }
 
 function checkAdminPassword(req, res, next) {
@@ -49,16 +54,43 @@ function checkAdminPassword(req, res, next) {
   next();
 }
 
-router.get('/stats', checkAdminPassword, (req, res) => {
-  res.json({
-    ok: true,
-    adViews: stats.adViews,
-    unlocks: stats.unlocks,
-    actualEarnings: null,
-    earningsNote: 'Connect Monetag reports to show actual earnings.',
-    dailyGoal: 50
-  });
+router.get('/stats', checkAdminPassword, async (req, res) => {
+  try {
+    const total = await pool.query(`
+      SELECT
+        COALESCE(SUM(ad_views), 0)::int AS "adViews",
+        COALESCE(SUM(unlocks), 0)::int AS "unlocks"
+      FROM admin_stats
+    `);
+
+    const today = await pool.query(`
+      SELECT
+        COALESCE(ad_views, 0)::int AS "adViews",
+        COALESCE(unlocks, 0)::int AS "unlocks"
+      FROM admin_stats
+      WHERE stat_date = CURRENT_DATE
+    `);
+
+    res.json({
+      ok: true,
+      adViews: total.rows[0].adViews,
+      unlocks: total.rows[0].unlocks,
+      today: today.rows[0] || {
+        adViews: 0,
+        unlocks: 0
+      },
+      actualEarnings: null,
+      earningsNote: 'Connect Monetag reports to show actual earnings.',
+      dailyGoal: 50
+    });
+
+  } catch (error) {
+    console.error('Admin stats error:', error.message);
+
+    res.status(500).json({
+      error: 'Could not load dashboard statistics'
+    });
+  }
 });
 
 export default router;
-
