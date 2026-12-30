@@ -114,7 +114,7 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
 
 // Ad completion
 // IMPORTANT: This is not independent provider verification.
-app.post('/api/ads/complete', (req, res) => {
+app.post('/api/ads/complete', async (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
   if (!userId || !videoId) {
@@ -129,19 +129,27 @@ app.post('/api/ads/complete', (req, res) => {
     });
   }
 
-  const completedAds = recordAdCompletion(
-    String(userId),
-    String(videoId)
-  );
+  try {
+    await recordAdminAdView();
 
-  // Admin statistics
-  recordAdminAdView();
+    const completedAds = recordAdCompletion(
+      String(userId),
+      String(videoId)
+    );
 
-  return res.json({
-    completedAds,
-    requiredAds: REQUIRED_ADS,
-    unlocked: completedAds >= REQUIRED_ADS
-  });
+    return res.json({
+      completedAds,
+      requiredAds: REQUIRED_ADS,
+      unlocked: completedAds >= REQUIRED_ADS
+    });
+
+  } catch (error) {
+    console.error('Ad completion error:', error.message);
+
+    return res.status(500).json({
+      error: 'Could not save ad statistics'
+    });
+  }
 });
 
 // Deliver video to Telegram
@@ -183,7 +191,14 @@ app.post('/api/videos/deliver', async (req, res) => {
     );
 
     // Admin unlock statistics
-    recordAdminUnlock();
+    try {
+      await recordAdminUnlock();
+    } catch (statsError) {
+      console.error(
+        'Admin unlock statistics error:',
+        statsError.message
+      );
+    }
 
     // Delete Telegram message after 30 minutes
     setTimeout(async () => {
