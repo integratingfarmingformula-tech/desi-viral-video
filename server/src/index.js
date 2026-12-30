@@ -12,10 +12,18 @@ import {
   deleteTelegramMessage
 } from './telegram.js';
 
+import adminRouter, {
+  recordAdminAdView,
+  recordAdminUnlock
+} from './admin.js';
+
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+
+// Admin API
+app.use('/api/admin', adminRouter);
 
 const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
@@ -27,6 +35,7 @@ function normalizeTitle(title) {
   return String(title || '').trim().toLowerCase();
 }
 
+// Health check
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
@@ -53,6 +62,10 @@ app.get('/api/videos', (req, res) => {
 app.get('/api/videos/:id/thumbnail', async (req, res) => {
   try {
     const token = process.env.TELEGRAM_BOT_TOKEN;
+
+    if (!token) {
+      return res.status(503).send('Bot token missing');
+    }
 
     const video = channelVideos.find(
       item => item.id === req.params.id
@@ -99,7 +112,8 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
   }
 });
 
-// Ad completion (testing only; not real ad verification)
+// Ad completion
+// IMPORTANT: This is not independent provider verification.
 app.post('/api/ads/complete', (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
@@ -119,6 +133,9 @@ app.post('/api/ads/complete', (req, res) => {
     String(userId),
     String(videoId)
   );
+
+  // Admin statistics
+  recordAdminAdView();
 
   return res.json({
     completedAds,
@@ -165,6 +182,10 @@ app.post('/api/videos/deliver', async (req, res) => {
       'আপনার ভিডিও প্রস্তুত! ৩০ মিনিট পর ভিডিওটি মুছে যাবে।'
     );
 
+    // Admin unlock statistics
+    recordAdminUnlock();
+
+    // Delete Telegram message after 30 minutes
     setTimeout(async () => {
       try {
         await deleteTelegramMessage(
@@ -173,6 +194,7 @@ app.post('/api/videos/deliver', async (req, res) => {
         );
 
         console.log('Video message deleted');
+
       } catch (error) {
         console.error('Delete failed:', error.message);
       }
@@ -223,6 +245,7 @@ async function startBot() {
 
         const message = update.message;
 
+        // Start command
         if (message?.text === '/start') {
           await fetch(
             `https://api.telegram.org/bot${token}/sendMessage`,
@@ -290,6 +313,7 @@ async function startBot() {
               'Custom thumbnail linked:',
               matchingVideo.title
             );
+
           } else {
             console.log(
               'No matching video for photo caption:',
@@ -309,7 +333,9 @@ async function startBot() {
   }
 }
 
+// Start server
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   startBot();
 });
+
