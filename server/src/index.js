@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -14,6 +15,7 @@ import {
 
 const app = express();
 
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 
@@ -41,7 +43,7 @@ app.get('/api/videos', (req, res) => {
       title: video.title,
       date: video.date,
       thumbnailUrl: video.thumbnailFileId
-        ? `${req.protocol}://${req.get('host')}/api/videos/${video.id}/thumbnail`
+        ? `https://${req.get('host')}/api/videos/${video.id}/thumbnail`
         : null
     }))
   });
@@ -51,6 +53,10 @@ app.get('/api/videos', (req, res) => {
 app.get('/api/videos/:id/thumbnail', async (req, res) => {
   try {
     const token = process.env.TELEGRAM_BOT_TOKEN;
+
+    if (!token) {
+      return res.status(500).send('Bot token missing');
+    }
 
     const video = channelVideos.find(
       item => item.id === req.params.id
@@ -171,6 +177,7 @@ app.post('/api/videos/deliver', async (req, res) => {
         );
 
         console.log('Video message deleted');
+
       } catch (error) {
         console.error('Delete failed:', error.message);
       }
@@ -286,4 +293,3 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   startBot();
 });
-
