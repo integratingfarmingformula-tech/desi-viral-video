@@ -35,20 +35,40 @@ function normalizeTitle(title) {
   return String(title || '').trim().toLowerCase();
 }
 
-async function botSendMessage(token, chatId, text) {
-  return fetch(
-    `https://api.telegram.org/bot${token}/sendMessage`,
+async function telegramRequest(token, method, body) {
+  const response = await fetch(
+    `https://api.telegram.org/bot${token}/${method}`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text
-      })
+      body: JSON.stringify(body)
     }
   );
+
+  const data = await response.json();
+
+  if (!data.ok) {
+    throw new Error(data.description || `${method} failed`);
+  }
+
+  return data.result;
+}
+
+async function botSendMessage(token, chatId, text) {
+  return telegramRequest(token, 'sendMessage', {
+    chat_id: chatId,
+    text
+  });
+}
+
+async function botSendPhoto(token, chatId, photo, caption) {
+  return telegramRequest(token, 'sendPhoto', {
+    chat_id: chatId,
+    photo,
+    caption
+  });
 }
 
 // Health check
@@ -137,7 +157,7 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
       imageResponse.headers.get('content-type') || 'image/jpeg'
     );
 
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
     return res.send(imageBuffer);
 
@@ -238,7 +258,6 @@ app.post('/api/videos/deliver', async (req, res) => {
       );
     }
 
-    // Temporary deletion timer
     setTimeout(async () => {
       try {
         await deleteTelegramMessage(
@@ -305,16 +324,45 @@ async function startBot() {
 
         const message = update.message;
 
-        // Start command
-        if (message?.text === '/start') {
+        // Save users when they press /start
+        if (message?.text?.startsWith('/start')) {
+          const user = message.from;
+
+          if (user && message.chat) {
+            await pool.query(
+              `
+              INSERT INTO bot_users (
+                user_id,
+                chat_id,
+                first_name,
+                username
+              )
+              VALUES ($1, $2, $3, $4)
+              ON CONFLICT (user_id)
+              DO UPDATE SET
+                chat_id = EXCLUDED.chat_id,
+                first_name = EXCLUDED.first_name,
+                username = EXCLUDED.username
+              `,
+              [
+                String(user.id),
+                String(message.chat.id),
+                user.first_name || null,
+                user.username || null
+              ]
+            );
+          }
+
           await botSendMessage(
             token,
             message.chat.id,
-            'স্বাগতম! Desi Viral Video BD-তে আপনাকে স্বাগতম।'
+            'স্বাগতম! Desi Viral Video BD-তে আপনাকে স্বাগতম। নতুন ভিডিওর Thumbnail এখানে দেখতে পাবেন।'
           );
+
+          continue;
         }
 
-        // ADMIN THUMBNAIL UPLOAD
+        // ADMIN THUMBNAIL UPLOAD AND BROADCAST
         if (message?.photo?.length) {
           const senderId = String(message.from?.id || '');
 
@@ -360,6 +408,7 @@ async function startBot() {
 
           const video = matchingVideo.rows[0];
 
+          // Save thumbnail in database
           await pool.query(
             `
             UPDATE videos
@@ -369,15 +418,47 @@ async function startBot() {
             [largestPhoto.file_id, video.id]
           );
 
+          // Find registered bot users
+          const usersResult = await pool.query(
+            `SELECT user_id, chat_id FROM bot_users`
+          );
+
+          let sentCount = 0;
+          let failedCount = 0;
+
+          // Broadcast thumbnail to all registered users
+          for (const user of usersResult.rows) {
+            try {
+              await botSendPhoto(
+                token,
+                user.chat_id,
+                largestPhoto.file_id,
+                `🆕 নতুন ভিডিও আপলোড হয়েছে!\n\n🎬 ভিডিও: ${video.title}\n\nভিডিও আনলক করতে Mini App খুলুন।`
+              );
+
+              sentCount++;
+
+            } catch (sendError) {
+              failedCount++;
+
+              console.error(
+                `Thumbnail send failed for user ${user.user_id}:`,
+                sendError.message
+              );
+            }
+          }
+
           await botSendMessage(
             token,
             message.chat.id,
-            `✅ Thumbnail সফলভাবে যুক্ত হয়েছে!\n\nভিডিও: ${video.title}\n\nওয়েবসাইটে নতুন Thumbnail দেখা যাবে।`
+            `✅ Thumbnail সফলভাবে যুক্ত হয়েছে!\n\nভিডিও: ${video.title}\n\n📢 সফলভাবে পাঠানো হয়েছে: ${sentCount} জনকে\n❌ পাঠানো যায়নি: ${failedCount} জনকে`
           );
 
           console.log(
-            'Admin uploaded thumbnail:',
-            video.title
+            'Thumbnail updated and broadcast:',
+            video.title,
+            'Sent:',
+            sentCount
           );
 
           continue;
@@ -430,7 +511,7 @@ async function startBot() {
           );
         }
 
-        // Existing channel custom thumbnail support
+        // Channel custom thumbnail support
         if (post.photo?.length) {
           const photoCaption = normalizeTitle(
             post.caption
