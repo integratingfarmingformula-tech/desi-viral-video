@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import AdminApp from "./admin";
 
 const API_URL = "https://desi-viral-video-api.onrender.com";
 
@@ -287,9 +288,12 @@ function App() {
   );
 }
 
+const isAdmin =
+  new URLSearchParams(window.location.search).get("admin") === "1";
+
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <App />
+    {isAdmin ? <AdminApp /> : <App />}
   </React.StrictMode>
 );
 
