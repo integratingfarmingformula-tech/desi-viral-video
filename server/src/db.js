@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import pg from 'pg';
 
@@ -36,7 +37,16 @@ export async function initDatabase() {
       ad_views INTEGER NOT NULL DEFAULT 0,
       unlocks INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS bot_users (
+      user_id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      first_name TEXT,
+      username TEXT,
+      joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   console.log('PostgreSQL database connected');
+  console.log('Bot users table ready');
 }
