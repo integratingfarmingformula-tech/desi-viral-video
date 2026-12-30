@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 
+import { pool } from './db.js';
+
 import {
   recordAdCompletion,
   getAdCompletionCount
@@ -19,17 +21,15 @@ import adminRouter, {
 
 const app = express();
 
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 
-// Admin API
 app.use('/api/admin', adminRouter);
 
 const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
-
-const channelVideos = [];
 
 function normalizeTitle(title) {
   return String(title || '').trim().toLowerCase();
@@ -43,22 +43,40 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Website video list
-app.get('/api/videos', (req, res) => {
-  res.json({
-    ok: true,
-    videos: channelVideos.map(video => ({
-      id: video.id,
-      title: video.title,
-      date: video.date,
-      thumbnailUrl: video.thumbnailFileId
-        ? `${req.protocol}://${req.get('host')}/api/videos/${video.id}/thumbnail`
-        : null
-    }))
-  });
+// Get videos from PostgreSQL
+app.get('/api/videos', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        id,
+        title,
+        video_date,
+        thumbnail_file_id
+      FROM videos
+      ORDER BY video_date DESC NULLS LAST
+    `);
+
+    res.json({
+      ok: true,
+      videos: result.rows.map(video => ({
+        id: video.id,
+        title: video.title,
+        date: video.video_date,
+        thumbnailUrl: video.thumbnail_file_id
+          ? `${req.protocol}://${req.get('host')}/api/videos/${encodeURIComponent(video.id)}/thumbnail`
+          : null
+      }))
+    });
+
+  } catch (error) {
+    console.error('Video list error:', error.message);
+    res.status(500).json({
+      error: 'Could not load videos'
+    });
+  }
 });
 
-// Website thumbnail image
+// Get thumbnail from Telegram
 app.get('/api/videos/:id/thumbnail', async (req, res) => {
   try {
     const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -67,16 +85,21 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
       return res.status(503).send('Bot token missing');
     }
 
-    const video = channelVideos.find(
-      item => item.id === req.params.id
+    const result = await pool.query(
+      `SELECT thumbnail_file_id
+       FROM videos
+       WHERE id = $1`,
+      [req.params.id]
     );
 
-    if (!video || !video.thumbnailFileId) {
+    const thumbnailFileId = result.rows[0]?.thumbnail_file_id;
+
+    if (!thumbnailFileId) {
       return res.status(404).send('Thumbnail not found');
     }
 
     const fileResponse = await fetch(
-      `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(video.thumbnailFileId)}`
+      `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(thumbnailFileId)}`
     );
 
     const fileData = await fileResponse.json();
@@ -112,8 +135,7 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
   }
 });
 
-// Ad completion
-// IMPORTANT: This is not independent provider verification.
+// Record completed ad
 app.post('/api/ads/complete', async (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
@@ -130,12 +152,12 @@ app.post('/api/ads/complete', async (req, res) => {
   }
 
   try {
-    await recordAdminAdView();
-
-    const completedAds = recordAdCompletion(
+    const completedAds = await recordAdCompletion(
       String(userId),
       String(videoId)
     );
+
+    await recordAdminAdView();
 
     return res.json({
       completedAds,
@@ -162,35 +184,39 @@ app.post('/api/videos/deliver', async (req, res) => {
     });
   }
 
-  const count = getAdCompletionCount(
-    String(userId),
-    String(videoId)
-  );
-
-  if (count < REQUIRED_ADS) {
-    return res.status(403).json({
-      error: 'Complete 3 ads first'
-    });
-  }
-
-  const video = channelVideos.find(
-    item => item.id === String(videoId)
-  );
-
-  if (!video) {
-    return res.status(404).json({
-      error: 'Video not found'
-    });
-  }
-
   try {
+    const count = await getAdCompletionCount(
+      String(userId),
+      String(videoId)
+    );
+
+    if (count < REQUIRED_ADS) {
+      return res.status(403).json({
+        error: 'Complete 3 ads first'
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT id, title, file_id
+       FROM videos
+       WHERE id = $1`,
+      [String(videoId)]
+    );
+
+    const video = result.rows[0];
+
+    if (!video) {
+      return res.status(404).json({
+        error: 'Video not found'
+      });
+    }
+
     const message = await sendVideoToTelegram(
       chatId,
-      video.fileId,
+      video.file_id,
       'আপনার ভিডিও প্রস্তুত! ৩০ মিনিট পর ভিডিওটি মুছে যাবে।'
     );
 
-    // Admin unlock statistics
     try {
       await recordAdminUnlock();
     } catch (statsError) {
@@ -200,7 +226,8 @@ app.post('/api/videos/deliver', async (req, res) => {
       );
     }
 
-    // Delete Telegram message after 30 minutes
+    // Temporary deletion timer.
+    // Durable deletion will be added in the next step.
     setTimeout(async () => {
       try {
         await deleteTelegramMessage(
@@ -281,32 +308,45 @@ async function startBot() {
 
         if (!post) continue;
 
-        // Save channel video
+        // Save channel video in PostgreSQL
         if (post.video) {
           const videoId = String(post.message_id);
           const title = post.caption?.trim() || `Video ${videoId}`;
 
-          const existing = channelVideos.find(
-            video => video.id === videoId
+          const thumbnailFileId =
+            post.video.thumbnail?.file_id ||
+            post.video.thumb?.file_id ||
+            null;
+
+          await pool.query(
+            `
+            INSERT INTO videos (
+              id,
+              title,
+              file_id,
+              thumbnail_file_id,
+              video_date
+            )
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (id)
+            DO UPDATE SET
+              title = EXCLUDED.title,
+              file_id = EXCLUDED.file_id,
+              video_date = EXCLUDED.video_date
+            `,
+            [
+              videoId,
+              title,
+              post.video.file_id,
+              thumbnailFileId,
+              post.date
+            ]
           );
 
-          if (!existing) {
-            channelVideos.push({
-              id: videoId,
-              title,
-              fileId: post.video.file_id,
-              thumbnailFileId:
-                post.video.thumbnail?.file_id ||
-                post.video.thumb?.file_id ||
-                null,
-              date: post.date
-            });
-
-            console.log('Video saved:', title);
-          }
+          console.log('Video saved in PostgreSQL:', title);
         }
 
-        // Save custom photo and match by caption
+        // Save custom thumbnail
         if (post.photo?.length) {
           const photoCaption = normalizeTitle(post.caption);
 
@@ -317,16 +357,31 @@ async function startBot() {
 
           const largestPhoto = post.photo[post.photo.length - 1];
 
-          const matchingVideo = channelVideos.find(
-            video => normalizeTitle(video.title) === photoCaption
+          const matchingVideo = await pool.query(
+            `
+            SELECT id, title
+            FROM videos
+            WHERE LOWER(TRIM(title)) = $1
+            LIMIT 1
+            `,
+            [photoCaption]
           );
 
-          if (matchingVideo) {
-            matchingVideo.thumbnailFileId = largestPhoto.file_id;
+          if (matchingVideo.rows.length > 0) {
+            const video = matchingVideo.rows[0];
+
+            await pool.query(
+              `
+              UPDATE videos
+              SET thumbnail_file_id = $1
+              WHERE id = $2
+              `,
+              [largestPhoto.file_id, video.id]
+            );
 
             console.log(
               'Custom thumbnail linked:',
-              matchingVideo.title
+              video.title
             );
 
           } else {
@@ -348,7 +403,7 @@ async function startBot() {
   }
 }
 
-// Start server
+// Start server and Telegram bot
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   startBot();
