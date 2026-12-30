@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -15,7 +14,6 @@ import {
 
 const app = express();
 
-app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 
@@ -23,10 +21,12 @@ const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
 
-// ভিডিও তালিকা
 const channelVideos = [];
 
-// Health check
+function normalizeTitle(title) {
+  return String(title || '').trim().toLowerCase();
+}
+
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
@@ -34,7 +34,7 @@ app.get('/health', (req, res) => {
   });
 });
 
-// ওয়েবসাইটে ভিডিওর তালিকা
+// Website video list
 app.get('/api/videos', (req, res) => {
   res.json({
     ok: true,
@@ -43,20 +43,16 @@ app.get('/api/videos', (req, res) => {
       title: video.title,
       date: video.date,
       thumbnailUrl: video.thumbnailFileId
-        ? `https://${req.get('host')}/api/videos/${video.id}/thumbnail`
+        ? `${req.protocol}://${req.get('host')}/api/videos/${video.id}/thumbnail`
         : null
     }))
   });
 });
 
-// Telegram থেকে Thumbnail এনে ওয়েবসাইটে দেখানো
+// Website thumbnail image
 app.get('/api/videos/:id/thumbnail', async (req, res) => {
   try {
     const token = process.env.TELEGRAM_BOT_TOKEN;
-
-    if (!token) {
-      return res.status(500).send('Bot token missing');
-    }
 
     const video = channelVideos.find(
       item => item.id === req.params.id
@@ -103,7 +99,7 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
   }
 });
 
-// বিজ্ঞাপন সম্পন্ন (পরীক্ষামূলক)
+// Ad completion (testing only; not real ad verification)
 app.post('/api/ads/complete', (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
@@ -131,7 +127,7 @@ app.post('/api/ads/complete', (req, res) => {
   });
 });
 
-// Telegram-এ ভিডিও পাঠানো
+// Deliver video to Telegram
 app.post('/api/videos/deliver', async (req, res) => {
   const { userId, videoId, chatId } = req.body;
 
@@ -177,7 +173,6 @@ app.post('/api/videos/deliver', async (req, res) => {
         );
 
         console.log('Video message deleted');
-
       } catch (error) {
         console.error('Delete failed:', error.message);
       }
@@ -198,7 +193,7 @@ app.post('/api/videos/deliver', async (req, res) => {
   }
 });
 
-// Telegram Bot polling
+// Telegram bot
 async function startBot() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
 
@@ -220,15 +215,12 @@ async function startBot() {
       const data = await response.json();
 
       if (!data.ok) {
-        throw new Error(
-          data.description || 'Telegram polling failed'
-        );
+        throw new Error(data.description || 'Polling failed');
       }
 
       for (const update of data.result) {
         offset = update.update_id + 1;
 
-        // Start command
         const message = update.message;
 
         if (message?.text === '/start') {
@@ -247,33 +239,61 @@ async function startBot() {
           );
         }
 
-        // Channel video collection
         const post = update.channel_post;
 
-        if (post?.video) {
-          const videoId = String(post.message_id);
+        if (!post) continue;
 
-          const alreadyExists = channelVideos.some(
+        // Save channel video
+        if (post.video) {
+          const videoId = String(post.message_id);
+          const title = post.caption?.trim() || `Video ${videoId}`;
+
+          const existing = channelVideos.find(
             video => video.id === videoId
           );
 
-          if (!alreadyExists) {
-            const thumbnailFileId =
-              post.video.thumbnail?.file_id ||
-              post.video.thumb?.file_id ||
-              null;
-
+          if (!existing) {
             channelVideos.push({
               id: videoId,
-              title: post.caption || `Video ${videoId}`,
+              title,
               fileId: post.video.file_id,
-              thumbnailFileId,
+              thumbnailFileId:
+                post.video.thumbnail?.file_id ||
+                post.video.thumb?.file_id ||
+                null,
               date: post.date
             });
 
+            console.log('Video saved:', title);
+          }
+        }
+
+        // Save custom photo and match by caption
+        if (post.photo?.length) {
+          const photoCaption = normalizeTitle(post.caption);
+
+          if (!photoCaption) {
+            console.log('Custom photo needs a matching caption');
+            continue;
+          }
+
+          const largestPhoto = post.photo[post.photo.length - 1];
+
+          const matchingVideo = channelVideos.find(
+            video => normalizeTitle(video.title) === photoCaption
+          );
+
+          if (matchingVideo) {
+            matchingVideo.thumbnailFileId = largestPhoto.file_id;
+
             console.log(
-              'New channel video saved:',
-              videoId
+              'Custom thumbnail linked:',
+              matchingVideo.title
+            );
+          } else {
+            console.log(
+              'No matching video for photo caption:',
+              post.caption
             );
           }
         }
