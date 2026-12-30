@@ -7,6 +7,7 @@ function App() {
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busyVideoId, setBusyVideoId] = useState(null);
 
   useEffect(() => {
     loadVideos();
@@ -37,10 +38,89 @@ function App() {
     }
   }
 
-  function unlockVideo(video) {
-    alert(
-      `আপনি "${video.title}" ভিডিওটি নির্বাচন করেছেন।\n\n৩টি বিজ্ঞাপন দেখার ব্যবস্থা এখনো সংযুক্ত করা হয়নি।`
-    );
+  async function unlockVideo(video) {
+    const telegramUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+
+    if (!telegramUser?.id) {
+      alert("ভিডিও আনলক করতে Telegram Bot থেকে ওয়েবসাইট খুলুন।");
+      return;
+    }
+
+    if (typeof window.show_12605236 !== "function") {
+      alert("বিজ্ঞাপন লোড হয়নি। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।");
+      return;
+    }
+
+    if (busyVideoId !== null) return;
+
+    setBusyVideoId(String(video.id));
+
+    try {
+      for (let i = 1; i <= 3; i++) {
+        alert(`বিজ্ঞাপন ${i}/3 শুরু হচ্ছে। বিজ্ঞাপনটি সম্পন্ন করুন।`);
+
+        await window.show_12605236();
+
+        const completeResponse = await fetch(
+          `${API_URL}/api/ads/complete`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              userId: String(telegramUser.id),
+              videoId: String(video.id),
+              providerVerified: true
+            })
+          }
+        );
+
+        const completeData = await completeResponse.json();
+
+        if (!completeResponse.ok) {
+          throw new Error(
+            completeData.error || "বিজ্ঞাপন সম্পন্ন করা যায়নি"
+          );
+        }
+
+        alert(`বিজ্ঞাপন ${i}/3 সম্পন্ন হয়েছে!`);
+      }
+
+      const deliverResponse = await fetch(
+        `${API_URL}/api/videos/deliver`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            userId: String(telegramUser.id),
+            chatId: String(telegramUser.id),
+            videoId: String(video.id)
+          })
+        }
+      );
+
+      const deliverData = await deliverResponse.json();
+
+      if (!deliverResponse.ok) {
+        throw new Error(
+          deliverData.error || "ভিডিও পাঠানো যায়নি"
+        );
+      }
+
+      alert(
+        "অভিনন্দন! আপনার ভিডিও Telegram-এ পাঠানো হয়েছে। ৩০ মিনিট পর মুছে যাবে।"
+      );
+
+    } catch (err) {
+      alert(
+        "সমস্যা হয়েছে: " + (err.message || "আবার চেষ্টা করুন")
+      );
+    } finally {
+      setBusyVideoId(null);
+    }
   }
 
   const styles = {
@@ -177,10 +257,16 @@ function App() {
               </h3>
 
               <button
-                style={styles.button}
+                style={{
+                  ...styles.button,
+                  opacity: busyVideoId === String(video.id) ? 0.6 : 1
+                }}
+                disabled={busyVideoId !== null}
                 onClick={() => unlockVideo(video)}
               >
-                🔒 ভিডিও আনলক করুন
+                {busyVideoId === String(video.id)
+                  ? "বিজ্ঞাপন চলছে..."
+                  : "🔒 ভিডিও আনলক করুন"}
               </button>
             </div>
           </article>
@@ -206,3 +292,4 @@ createRoot(document.getElementById("root")).render(
     <App />
   </React.StrictMode>
 );
+
