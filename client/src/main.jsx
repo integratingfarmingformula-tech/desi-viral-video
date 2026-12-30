@@ -10,6 +10,9 @@ function App() {
   const [error, setError] = useState("");
   const [busyVideoId, setBusyVideoId] = useState(null);
 
+  const params = new URLSearchParams(window.location.search);
+  const targetVideoId = params.get("video");
+
   useEffect(() => {
     loadVideos();
 
@@ -18,6 +21,23 @@ function App() {
       window.Telegram.WebApp.expand();
     }
   }, []);
+
+  useEffect(() => {
+    if (!loading && targetVideoId) {
+      const target = document.getElementById(
+        `video-${targetVideoId}`
+      );
+
+      if (target) {
+        setTimeout(() => {
+          target.scrollIntoView({
+            behavior: "smooth",
+            block: "center"
+          });
+        }, 300);
+      }
+    }
+  }, [loading, targetVideoId, videos]);
 
   async function loadVideos() {
     try {
@@ -32,6 +52,7 @@ function App() {
 
       const data = await response.json();
       setVideos(data.videos || []);
+
     } catch (err) {
       setError("ভিডিও লোড হচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।");
     } finally {
@@ -40,7 +61,8 @@ function App() {
   }
 
   async function unlockVideo(video) {
-    const telegramUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+    const telegramUser =
+      window.Telegram?.WebApp?.initDataUnsafe?.user;
 
     if (!telegramUser?.id) {
       alert("ভিডিও আনলক করতে Telegram Bot থেকে ওয়েবসাইট খুলুন।");
@@ -166,7 +188,12 @@ function App() {
       background: "#1e293b",
       borderRadius: "14px",
       overflow: "hidden",
-      border: "1px solid #334155"
+      border: "1px solid #334155",
+      transition: "border 0.3s"
+    },
+    selectedCard: {
+      border: "2px solid #06b6d4",
+      boxShadow: "0 0 18px rgba(6,182,212,0.35)"
     },
     thumbnail: {
       width: "100%",
@@ -217,7 +244,11 @@ function App() {
         </p>
       </section>
 
-      <h2 style={styles.heading}>ভিডিও লাইব্রেরি</h2>
+      <h2 style={styles.heading}>
+        {targetVideoId
+          ? "আপনার নির্বাচিত ভিডিও"
+          : "ভিডিও লাইব্রেরি"}
+      </h2>
 
       {loading && (
         <p style={styles.message}>ভিডিও লোড হচ্ছে...</p>
@@ -239,39 +270,58 @@ function App() {
       )}
 
       <section style={styles.grid}>
-        {videos.map((video) => (
-          <article key={video.id} style={styles.card}>
-            {video.thumbnailUrl ? (
-              <img
-                src={video.thumbnailUrl}
-                alt={video.title}
-                style={styles.thumbnail}
-                loading="lazy"
-              />
-            ) : (
-              <div style={styles.thumbnail} />
-            )}
+        {videos.map((video) => {
+          const isTarget =
+            String(video.id) === String(targetVideoId);
 
-            <div style={styles.content}>
-              <h3 style={styles.videoTitle}>
-                {video.title}
-              </h3>
+          return (
+            <article
+              key={video.id}
+              id={`video-${video.id}`}
+              style={{
+                ...styles.card,
+                ...(isTarget ? styles.selectedCard : {})
+              }}
+            >
+              {video.thumbnailUrl ? (
+                <img
+                  src={video.thumbnailUrl}
+                  alt={video.title}
+                  style={styles.thumbnail}
+                  loading="lazy"
+                />
+              ) : (
+                <div style={styles.thumbnail} />
+              )}
 
-              <button
-                style={{
-                  ...styles.button,
-                  opacity: busyVideoId === String(video.id) ? 0.6 : 1
-                }}
-                disabled={busyVideoId !== null}
-                onClick={() => unlockVideo(video)}
-              >
-                {busyVideoId === String(video.id)
-                  ? "বিজ্ঞাপন চলছে..."
-                  : "🔒 ভিডিও আনলক করুন"}
-              </button>
-            </div>
-          </article>
-        ))}
+              <div style={styles.content}>
+                <h3 style={styles.videoTitle}>
+                  {video.title}
+                </h3>
+
+                {isTarget && (
+                  <p style={{ color: "#06b6d4", fontWeight: "bold" }}>
+                    ⭐ আপনার নির্বাচিত ভিডিও
+                  </p>
+                )}
+
+                <button
+                  style={{
+                    ...styles.button,
+                    opacity:
+                      busyVideoId === String(video.id) ? 0.6 : 1
+                  }}
+                  disabled={busyVideoId !== null}
+                  onClick={() => unlockVideo(video)}
+                >
+                  {busyVideoId === String(video.id)
+                    ? "বিজ্ঞাপন চলছে..."
+                    : "🔒 ভিডিও আনলক করুন"}
+                </button>
+              </div>
+            </article>
+          );
+        })}
       </section>
 
       <footer
