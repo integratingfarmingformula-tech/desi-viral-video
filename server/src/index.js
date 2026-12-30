@@ -35,6 +35,22 @@ function normalizeTitle(title) {
   return String(title || '').trim().toLowerCase();
 }
 
+async function botSendMessage(token, chatId, text) {
+  return fetch(
+    `https://api.telegram.org/bot${token}/sendMessage`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text
+      })
+    }
+  );
+}
+
 // Health check
 app.get('/health', (req, res) => {
   res.json({
@@ -47,11 +63,7 @@ app.get('/health', (req, res) => {
 app.get('/api/videos', async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT
-        id,
-        title,
-        video_date,
-        thumbnail_file_id
+      SELECT id, title, video_date, thumbnail_file_id
       FROM videos
       ORDER BY video_date DESC NULLS LAST
     `);
@@ -226,8 +238,7 @@ app.post('/api/videos/deliver', async (req, res) => {
       );
     }
 
-    // Temporary deletion timer.
-    // Durable deletion will be added in the next step.
+    // Temporary deletion timer
     setTimeout(async () => {
       try {
         await deleteTelegramMessage(
@@ -260,10 +271,17 @@ app.post('/api/videos/deliver', async (req, res) => {
 // Telegram bot
 async function startBot() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
+  const adminId = String(
+    process.env.ADMIN_TELEGRAM_ID || ''
+  );
 
   if (!token) {
     console.log('Telegram bot token is missing');
     return;
+  }
+
+  if (!adminId) {
+    console.log('ADMIN_TELEGRAM_ID is missing');
   }
 
   let offset = 0;
@@ -289,21 +307,83 @@ async function startBot() {
 
         // Start command
         if (message?.text === '/start') {
-          await fetch(
-            `https://api.telegram.org/bot${token}/sendMessage`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                chat_id: message.chat.id,
-                text: 'স্বাগতম! Desi Viral Video BD-তে আপনাকে স্বাগতম।'
-              })
-            }
+          await botSendMessage(
+            token,
+            message.chat.id,
+            'স্বাগতম! Desi Viral Video BD-তে আপনাকে স্বাগতম।'
           );
         }
 
+        // ADMIN THUMBNAIL UPLOAD
+        if (message?.photo?.length) {
+          const senderId = String(message.from?.id || '');
+
+          if (!adminId || senderId !== adminId) {
+            console.log('Unauthorized thumbnail upload ignored');
+            continue;
+          }
+
+          const photoCaption = normalizeTitle(
+            message.caption
+          );
+
+          if (!photoCaption) {
+            await botSendMessage(
+              token,
+              message.chat.id,
+              '⚠️ ছবির Caption-এ ভিডিওর সম্পূর্ণ নাম লিখে আবার পাঠান।'
+            );
+            continue;
+          }
+
+          const largestPhoto =
+            message.photo[message.photo.length - 1];
+
+          const matchingVideo = await pool.query(
+            `
+            SELECT id, title
+            FROM videos
+            WHERE LOWER(TRIM(title)) = $1
+            LIMIT 1
+            `,
+            [photoCaption]
+          );
+
+          if (matchingVideo.rows.length === 0) {
+            await botSendMessage(
+              token,
+              message.chat.id,
+              '❌ এই নামে কোনো ভিডিও Database-এ পাওয়া যায়নি। ভিডিওর নাম ঠিক করে আবার পাঠান।'
+            );
+            continue;
+          }
+
+          const video = matchingVideo.rows[0];
+
+          await pool.query(
+            `
+            UPDATE videos
+            SET thumbnail_file_id = $1
+            WHERE id = $2
+            `,
+            [largestPhoto.file_id, video.id]
+          );
+
+          await botSendMessage(
+            token,
+            message.chat.id,
+            `✅ Thumbnail সফলভাবে যুক্ত হয়েছে!\n\nভিডিও: ${video.title}\n\nওয়েবসাইটে নতুন Thumbnail দেখা যাবে।`
+          );
+
+          console.log(
+            'Admin uploaded thumbnail:',
+            video.title
+          );
+
+          continue;
+        }
+
+        // Channel posts
         const post = update.channel_post;
 
         if (!post) continue;
@@ -311,7 +391,8 @@ async function startBot() {
         // Save channel video in PostgreSQL
         if (post.video) {
           const videoId = String(post.message_id);
-          const title = post.caption?.trim() || `Video ${videoId}`;
+          const title =
+            post.caption?.trim() || `Video ${videoId}`;
 
           const thumbnailFileId =
             post.video.thumbnail?.file_id ||
@@ -343,19 +424,27 @@ async function startBot() {
             ]
           );
 
-          console.log('Video saved in PostgreSQL:', title);
+          console.log(
+            'Video saved in PostgreSQL:',
+            title
+          );
         }
 
-        // Save custom thumbnail
+        // Existing channel custom thumbnail support
         if (post.photo?.length) {
-          const photoCaption = normalizeTitle(post.caption);
+          const photoCaption = normalizeTitle(
+            post.caption
+          );
 
           if (!photoCaption) {
-            console.log('Custom photo needs a matching caption');
+            console.log(
+              'Custom photo needs a matching caption'
+            );
             continue;
           }
 
-          const largestPhoto = post.photo[post.photo.length - 1];
+          const largestPhoto =
+            post.photo[post.photo.length - 1];
 
           const matchingVideo = await pool.query(
             `
