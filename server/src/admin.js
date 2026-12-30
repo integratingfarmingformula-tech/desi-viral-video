@@ -5,6 +5,7 @@ import { pool } from './db.js';
 
 const router = express.Router();
 
+// Save ad view in PostgreSQL
 export async function recordAdminAdView() {
   await pool.query(`
     INSERT INTO admin_stats (stat_date, ad_views, unlocks)
@@ -14,6 +15,7 @@ export async function recordAdminAdView() {
   `);
 }
 
+// Save video unlock in PostgreSQL
 export async function recordAdminUnlock() {
   await pool.query(`
     INSERT INTO admin_stats (stat_date, ad_views, unlocks)
@@ -23,6 +25,7 @@ export async function recordAdminUnlock() {
   `);
 }
 
+// Admin password verification
 function checkAdminPassword(req, res, next) {
   const savedPassword = process.env.ADMIN_PASSWORD;
   const providedPassword = req.headers['x-admin-password'];
@@ -54,6 +57,7 @@ function checkAdminPassword(req, res, next) {
   next();
 }
 
+// Dashboard statistics
 router.get('/stats', checkAdminPassword, async (req, res) => {
   try {
     const total = await pool.query(`
