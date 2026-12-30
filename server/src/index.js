@@ -31,6 +31,8 @@ const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
 
+const MINI_APP_URL = 'https://desi-viral-video-theta.vercel.app/';
+
 function normalizeTitle(title) {
   return String(title || '').trim().toLowerCase();
 }
@@ -63,11 +65,27 @@ async function botSendMessage(token, chatId, text) {
   });
 }
 
-async function botSendPhoto(token, chatId, photo, caption) {
+// Send thumbnail with Play Video button
+async function botSendPhoto(token, chatId, photo, caption, videoId) {
+  const videoUrl =
+    `${MINI_APP_URL}?video=${encodeURIComponent(videoId)}`;
+
   return telegramRequest(token, 'sendPhoto', {
     chat_id: chatId,
     photo,
-    caption
+    caption,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: '▶️ Play Video',
+            web_app: {
+              url: videoUrl
+            }
+          }
+        ]
+      ]
+    }
   });
 }
 
@@ -102,6 +120,7 @@ app.get('/api/videos', async (req, res) => {
 
   } catch (error) {
     console.error('Video list error:', error.message);
+
     res.status(500).json({
       error: 'Could not load videos'
     });
@@ -426,14 +445,15 @@ async function startBot() {
           let sentCount = 0;
           let failedCount = 0;
 
-          // Broadcast thumbnail to all registered users
+          // Broadcast thumbnail with Play Video button
           for (const user of usersResult.rows) {
             try {
               await botSendPhoto(
                 token,
                 user.chat_id,
                 largestPhoto.file_id,
-                `🆕 নতুন ভিডিও আপলোড হয়েছে!\n\n🎬 ভিডিও: ${video.title}\n\nভিডিও আনলক করতে Mini App খুলুন।`
+                `🆕 নতুন ভিডিও আপলোড হয়েছে!\n\n🎬 ভিডিও: ${video.title}`,
+                video.id
               );
 
               sentCount++;
