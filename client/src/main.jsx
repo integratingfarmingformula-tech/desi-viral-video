@@ -1,125 +1,159 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import "./style.css";
+
+const API_URL = "https://desi-viral-video-api.onrender.com";
 
 function App() {
-  const [category, setCategory] = React.useState("All");
+  const [videos, setVideos] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState("");
 
-  const categories = ["All", "Trending", "New", "Popular"];
+  React.useEffect(() => {
+    async function loadVideos() {
+      try {
+        const response = await fetch(`${API_URL}/api/videos`);
+        if (!response.ok) throw new Error("ভিডিও লোড করা যায়নি");
+
+        const data = await response.json();
+        setVideos(data.videos || []);
+      } catch (err) {
+        setError("সার্ভারের সাথে সংযোগ হচ্ছে না। আবার চেষ্টা করুন।");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadVideos();
+  }, []);
+
+  function unlockVideo() {
+    alert("বিজ্ঞাপন যাচাই ব্যবস্থা এখনো সংযুক্ত হয়নি। শিগগিরই চালু হবে।");
+  }
+
+  const styles = {
+    page: {
+      minHeight: "100vh",
+      background: "#0f172a",
+      color: "white",
+      padding: "20px",
+      fontFamily: "Arial, sans-serif",
+      boxSizing: "border-box"
+    },
+    header: {
+      textAlign: "center",
+      padding: "25px 0"
+    },
+    title: {
+      color: "#06b6d4",
+      fontSize: "30px",
+      margin: "0 0 10px"
+    },
+    card: {
+      background: "#1e293b",
+      borderRadius: "15px",
+      overflow: "hidden",
+      marginBottom: "20px",
+      border: "1px solid #334155"
+    },
+    thumbnail: {
+      height: "180px",
+      background: "linear-gradient(135deg,#164e63,#1e293b)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontSize: "48px"
+    },
+    content: {
+      padding: "16px"
+    },
+    button: {
+      width: "100%",
+      padding: "13px",
+      background: "#0284c7",
+      color: "white",
+      border: "none",
+      borderRadius: "9px",
+      fontSize: "16px",
+      fontWeight: "bold",
+      marginTop: "12px"
+    }
+  };
 
   return (
-    <main style={{
-      minHeight: "100vh",
-      background: "#0b1120",
-      color: "#fff",
-      fontFamily: "Arial, sans-serif",
-      padding: "20px",
-      maxWidth: "700px",
-      margin: "auto"
-    }}>
-      <header style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center"
-      }}>
-        <div>
-          <h2 style={{color:"#38bdf8", marginBottom:5}}>
-            DESI VIRAL
-          </h2>
-          <small style={{color:"#94a3b8"}}>
-            Video unlock platform
-          </small>
-        </div>
-        <div style={{
-          background:"#1e293b",
-          padding:"10px 14px",
-          borderRadius:20
-        }}>
-          <span>▶ Video</span>
-        </div>
+    <main style={styles.page}>
+      <header style={styles.header}>
+        <h1 style={styles.title}>Desi Viral Video</h1>
+        <p>Watch Ads • Unlock Videos • Get on Telegram</p>
       </header>
 
       <section style={{
-        marginTop:25,
-        padding:25,
-        borderRadius:18,
-        background:"linear-gradient(135deg,#075985,#172554)"
+        background: "#1e293b",
+        padding: "18px",
+        borderRadius: "15px",
+        textAlign: "center",
+        marginBottom: "25px"
       }}>
-        <h1>Welcome!</h1>
-        <p style={{color:"#dbeafe"}}>
-          Discover and unlock your favorite viral videos.
-        </p>
-        <p style={{fontSize:13,color:"#bfdbfe"}}>
-          Select a video to get started.
+        <h2>Welcome!</h2>
+        <p>আপনার পছন্দের ভিডিও বেছে নিন।</p>
+        <p style={{color:"#94a3b8"}}>
+          ৩টি বিজ্ঞাপন সম্পন্ন হলে Telegram-এ ভিডিও পাবেন।
         </p>
       </section>
 
-      <h3 style={{marginTop:30}}>Categories</h3>
+      <h2>ভিডিও লাইব্রেরি</h2>
 
-      <div style={{
-        display:"flex",
-        gap:9,
-        overflowX:"auto",
-        paddingBottom:10
-      }}>
-        {categories.map(item => (
-          <button
-            key={item}
-            onClick={() => setCategory(item)}
-            style={{
-              border:0,
-              borderRadius:20,
-              padding:"11px 18px",
-              whiteSpace:"nowrap",
-              color:"#fff",
-              background:category === item
-                ? "#0284c7"
-                : "#1e293b"
-            }}
-          >
-            {item}
-          </button>
+      {loading && <p>ভিডিও লোড হচ্ছে...</p>}
+
+      {error && (
+        <p style={{color:"#f87171"}}>{error}</p>
+      )}
+
+      {!loading && !error && videos.length === 0 && (
+        <p style={{color:"#94a3b8"}}>
+          এখনো কোনো ভিডিও পাওয়া যায়নি।
+        </p>
+      )}
+
+      <section>
+        {videos.map(video => (
+          <article key={video.id} style={styles.card}>
+            <div style={styles.thumbnail}>
+              {video.thumbnailUrl ? (
+                <img
+                  src={video.thumbnailUrl}
+                  alt={video.title}
+                  style={{
+                    width:"100%",
+                    height:"100%",
+                    objectFit:"cover"
+                  }}
+                />
+              ) : (
+                <span>▶</span>
+              )}
+            </div>
+
+            <div style={styles.content}>
+              <h3>{video.title}</h3>
+              <p style={{color:"#94a3b8",fontSize:"13px"}}>
+                Video ID: {video.id}
+              </p>
+
+              <button
+                style={styles.button}
+                onClick={unlockVideo}
+              >
+                🔓 ভিডিও আনলক করুন
+              </button>
+            </div>
+          </article>
         ))}
-      </div>
-
-      <section style={{
-        marginTop:20,
-        background:"#172033",
-        borderRadius:16,
-        padding:22,
-        textAlign:"center"
-      }}>
-        <div style={{fontSize:42}}>🎬</div>
-        <h3>Videos Coming Soon</h3>
-        <p style={{
-          color:"#94a3b8",
-          fontSize:14,
-          lineHeight:1.6
-        }}>
-          Videos from our private Telegram channel
-          will appear here after the video library
-          is connected.
-        </p>
-      </section>
-
-      <section style={{
-        marginTop:20,
-        background:"#172033",
-        padding:18,
-        borderRadius:16
-      }}>
-        <h3>How to Unlock</h3>
-        <p>① Choose a video</p>
-        <p>② Complete 3 advertisements</p>
-        <p>③ Receive your video in Telegram</p>
-        <p>④ Video deletes after 30 minutes</p>
       </section>
 
       <footer style={{
         textAlign:"center",
         color:"#64748b",
-        marginTop:35,
-        fontSize:12
+        marginTop:"40px"
       }}>
         Desi Viral Video BD © 2026
       </footer>
