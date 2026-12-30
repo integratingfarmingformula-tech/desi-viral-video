@@ -1,0 +1,205 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #0b1020;
+  color: #fff;
+}
+
+.admin-page {
+  width: 100%;
+  max-width: 900px;
+  margin: auto;
+  padding: 20px;
+  min-height: 100vh;
+}
+
+.admin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 30px;
+}
+
+.brand {
+  color: #a78bfa;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+
+h1 {
+  font-size: 25px;
+  margin: 8px 0;
+}
+
+.login-card {
+  max-width: 420px;
+  margin: 70px auto;
+  padding: 28px;
+  background: #171e32;
+  border: 1px solid #303954;
+  border-radius: 18px;
+  text-align: center;
+}
+
+.lock {
+  font-size: 45px;
+}
+
+.login-card input {
+  width: 100%;
+  padding: 15px;
+  margin: 20px 0;
+  border: 1px solid #424d6c;
+  border-radius: 10px;
+  background: #0b1020;
+  color: white;
+  font-size: 16px;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 10px;
+  padding: 12px 18px;
+  font-weight: bold;
+}
+
+.primary {
+  width: 100%;
+  background: #7c3aed;
+  color: white;
+  font-size: 16px;
+}
+
+button:disabled {
+  opacity: .5;
+}
+
+.logout {
+  background: #342044;
+  color: #e9d5ff;
+}
+
+.welcome {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
+  background: #171e32;
+  border-radius: 15px;
+}
+
+.welcome span,
+.stat-card p,
+.stat-card small {
+  color: #aab4cc;
+}
+
+.welcome h2 {
+  margin-bottom: 0;
+}
+
+.welcome button {
+  background: #31205a;
+  color: #ddd6fe;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 15px;
+}
+
+.stat-card,
+.goal-card,
+.info-card {
+  padding: 20px;
+  background: #171e32;
+  border: 1px solid #303954;
+  border-radius: 15px;
+  margin-bottom: 18px;
+}
+
+.stat-card > span {
+  font-size: 28px;
+}
+
+.stat-card p {
+  font-size: 14px;
+}
+
+.stat-card h2 {
+  font-size: 25px;
+  overflow-wrap: anywhere;
+}
+
+.stat-card small {
+  font-size: 11px;
+}
+
+.goal-card {
+  margin-top: 20px;
+}
+
+.progress {
+  height: 12px;
+  background: #303954;
+  border-radius: 20px;
+  overflow: hidden;
+  margin: 20px 0 10px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #8b5cf6;
+}
+
+.goal-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #c4b5fd;
+}
+
+.info-card p {
+  color: #bac4d9;
+  line-height: 1.6;
+  font-size: 14px;
+}
+
+.error {
+  color: #fca5a5;
+  margin: 12px 0;
+}
+
+footer {
+  text-align: center;
+  color: #68748d;
+  font-size: 12px;
+  margin-top: 40px;
+  padding-bottom: 20px;
+}
+
+@media (max-width: 480px) {
+  .admin-page {
+    padding: 15px;
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome {
+    align-items: flex-start;
+  }
+}
+
