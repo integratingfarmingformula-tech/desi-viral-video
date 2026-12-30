@@ -21,9 +21,10 @@ const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
 
-// আপাতত ভিডিওগুলো মেমোরিতে রাখা হবে
+// ভিডিও তালিকা
 const channelVideos = [];
 
+// Health check
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
@@ -31,19 +32,72 @@ app.get('/health', (req, res) => {
   });
 });
 
-// চ্যানেলের ভিডিও লিস্ট
+// ওয়েবসাইটে ভিডিওর তালিকা
 app.get('/api/videos', (req, res) => {
   res.json({
     ok: true,
     videos: channelVideos.map(video => ({
       id: video.id,
       title: video.title,
-      date: video.date
+      date: video.date,
+      thumbnailUrl: video.thumbnailFileId
+        ? `${req.protocol}://${req.get('host')}/api/videos/${video.id}/thumbnail`
+        : null
     }))
   });
 });
 
-// বিজ্ঞাপন সম্পন্ন
+// Telegram থেকে Thumbnail এনে ওয়েবসাইটে দেখানো
+app.get('/api/videos/:id/thumbnail', async (req, res) => {
+  try {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+
+    const video = channelVideos.find(
+      item => item.id === req.params.id
+    );
+
+    if (!video || !video.thumbnailFileId) {
+      return res.status(404).send('Thumbnail not found');
+    }
+
+    const fileResponse = await fetch(
+      `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(video.thumbnailFileId)}`
+    );
+
+    const fileData = await fileResponse.json();
+
+    if (!fileData.ok || !fileData.result.file_path) {
+      throw new Error('Telegram thumbnail not found');
+    }
+
+    const imageResponse = await fetch(
+      `https://api.telegram.org/file/bot${token}/${fileData.result.file_path}`
+    );
+
+    if (!imageResponse.ok) {
+      throw new Error('Thumbnail download failed');
+    }
+
+    const imageBuffer = Buffer.from(
+      await imageResponse.arrayBuffer()
+    );
+
+    res.setHeader(
+      'Content-Type',
+      imageResponse.headers.get('content-type') || 'image/jpeg'
+    );
+
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+
+    return res.send(imageBuffer);
+
+  } catch (error) {
+    console.error('Thumbnail error:', error.message);
+    return res.status(500).send('Thumbnail loading failed');
+  }
+});
+
+// বিজ্ঞাপন সম্পন্ন (পরীক্ষামূলক)
 app.post('/api/ads/complete', (req, res) => {
   const { userId, videoId, providerVerified } = req.body;
 
@@ -64,20 +118,16 @@ app.post('/api/ads/complete', (req, res) => {
     String(videoId)
   );
 
-  res.json({
+  return res.json({
     completedAds,
     requiredAds: REQUIRED_ADS,
     unlocked: completedAds >= REQUIRED_ADS
   });
 });
 
-// ভিডিও পাঠানো
+// Telegram-এ ভিডিও পাঠানো
 app.post('/api/videos/deliver', async (req, res) => {
-  const {
-    userId,
-    videoId,
-    chatId
-  } = req.body;
+  const { userId, videoId, chatId } = req.body;
 
   if (!userId || !videoId || !chatId) {
     return res.status(400).json({
@@ -110,7 +160,7 @@ app.post('/api/videos/deliver', async (req, res) => {
     const message = await sendVideoToTelegram(
       chatId,
       video.fileId,
-      'Your video is ready! This video will be deleted after 30 minutes.'
+      'আপনার ভিডিও প্রস্তুত! ৩০ মিনিট পর ভিডিওটি মুছে যাবে।'
     );
 
     setTimeout(async () => {
@@ -119,27 +169,29 @@ app.post('/api/videos/deliver', async (req, res) => {
           chatId,
           message.message_id
         );
+
         console.log('Video message deleted');
       } catch (error) {
         console.error('Delete failed:', error.message);
       }
     }, DELETE_AFTER_MS);
 
-    res.json({
+    return res.json({
       ok: true,
       messageId: message.message_id,
       deleteAfterMinutes: 30
     });
 
   } catch (error) {
-    console.error(error.message);
-    res.status(500).json({
+    console.error('Video delivery error:', error.message);
+
+    return res.status(500).json({
       error: 'Video delivery failed'
     });
   }
 });
 
-// Telegram bot
+// Telegram Bot polling
 async function startBot() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
 
@@ -154,22 +206,22 @@ async function startBot() {
 
   while (true) {
     try {
-      const url =
-        `https://api.telegram.org/bot${token}/getUpdates` +
-        `?timeout=30&offset=${offset}` +
-        `&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D`;
+      const response = await fetch(
+        `https://api.telegram.org/bot${token}/getUpdates?timeout=30&offset=${offset}&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D`
+      );
 
-      const response = await fetch(url);
       const data = await response.json();
 
       if (!data.ok) {
-        throw new Error(data.description || 'Polling failed');
+        throw new Error(
+          data.description || 'Telegram polling failed'
+        );
       }
 
       for (const update of data.result) {
         offset = update.update_id + 1;
 
-        // /start command
+        // Start command
         const message = update.message;
 
         if (message?.text === '/start') {
@@ -188,7 +240,7 @@ async function startBot() {
           );
         }
 
-        // চ্যানেলে নতুন ভিডিও আপলোড হলে সংগ্রহ
+        // Channel video collection
         const post = update.channel_post;
 
         if (post?.video) {
@@ -199,21 +251,33 @@ async function startBot() {
           );
 
           if (!alreadyExists) {
+            const thumbnailFileId =
+              post.video.thumbnail?.file_id ||
+              post.video.thumb?.file_id ||
+              null;
+
             channelVideos.push({
               id: videoId,
               title: post.caption || `Video ${videoId}`,
               fileId: post.video.file_id,
+              thumbnailFileId,
               date: post.date
             });
 
-            console.log('New channel video saved:', videoId);
+            console.log(
+              'New channel video saved:',
+              videoId
+            );
           }
         }
       }
 
     } catch (error) {
       console.error('Bot error:', error.message);
-      await new Promise(resolve => setTimeout(resolve, 5000));
+
+      await new Promise(resolve =>
+        setTimeout(resolve, 5000)
+      );
     }
   }
 }
