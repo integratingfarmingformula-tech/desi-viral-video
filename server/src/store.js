@@ -1,20 +1,37 @@
 
-const adCompletions = new Map();
+import { pool } from './db.js';
 
-function makeKey(userId, videoId) {
-  return `${userId}:${videoId}`;
+const REQUIRED_ADS = 3;
+
+export async function recordAdCompletion(userId, videoId) {
+  const result = await pool.query(
+    `
+    INSERT INTO ad_completions
+      (user_id, video_id, completed_ads)
+    VALUES ($1, $2, 1)
+    ON CONFLICT (user_id, video_id)
+    DO UPDATE SET
+      completed_ads = LEAST(
+        ad_completions.completed_ads + 1,
+        $3
+      )
+    RETURNING completed_ads
+    `,
+    [String(userId), String(videoId), REQUIRED_ADS]
+  );
+
+  return result.rows[0].completed_ads;
 }
 
-export function recordAdCompletion(userId, videoId) {
-  const key = makeKey(userId, videoId);
-  const current = adCompletions.get(key) || 0;
+export async function getAdCompletionCount(userId, videoId) {
+  const result = await pool.query(
+    `
+    SELECT completed_ads
+    FROM ad_completions
+    WHERE user_id = $1 AND video_id = $2
+    `,
+    [String(userId), String(videoId)]
+  );
 
-  const updated = current + 1;
-  adCompletions.set(key, updated);
-
-  return updated;
-}
-
-export function getAdCompletionCount(userId, videoId) {
-  return adCompletions.get(makeKey(userId, videoId)) || 0;
+  return result.rows[0]?.completed_ads || 0;
 }
