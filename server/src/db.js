@@ -1,0 +1,42 @@
+import 'dotenv/config';
+import pg from 'pg';
+
+const { Pool } = pg;
+
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL is missing');
+}
+
+export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: {
+    rejectUnauthorized: false
+  }
+});
+
+export async function initDatabase() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS videos (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      file_id TEXT NOT NULL,
+      thumbnail_file_id TEXT,
+      video_date BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS ad_completions (
+      user_id TEXT NOT NULL,
+      video_id TEXT NOT NULL,
+      completed_ads INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, video_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_stats (
+      stat_date DATE PRIMARY KEY,
+      ad_views INTEGER NOT NULL DEFAULT 0,
+      unlocks INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
+  console.log('PostgreSQL database connected');
+}
