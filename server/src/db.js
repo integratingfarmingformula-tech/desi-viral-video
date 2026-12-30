@@ -45,8 +45,23 @@ export async function initDatabase() {
       username TEXT,
       joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS scheduled_deletions (
+      id BIGSERIAL PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      message_id BIGINT NOT NULL,
+      delete_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      UNIQUE (chat_id, message_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_scheduled_deletions_delete_at
+    ON scheduled_deletions (delete_at);
   `);
 
   console.log('PostgreSQL database connected');
   console.log('Bot users table ready');
+  console.log('Scheduled deletions table ready');
 }
