@@ -30,7 +30,6 @@ app.use('/api/admin', adminRouter);
 const PORT = process.env.PORT || 3000;
 const REQUIRED_ADS = 3;
 const DELETE_AFTER_MS = 30 * 60 * 1000;
-
 const MINI_APP_URL = 'https://desi-viral-video-theta.vercel.app/';
 
 function normalizeTitle(title) {
@@ -65,11 +64,7 @@ async function botSendMessage(token, chatId, text) {
   });
 }
 
-// Send thumbnail with Play Video button
 async function botSendPhoto(token, chatId, photo, caption, videoId) {
-  const videoUrl =
-    `${MINI_APP_URL}?video=${encodeURIComponent(videoId)}`;
-
   return telegramRequest(token, 'sendPhoto', {
     chat_id: chatId,
     photo,
@@ -80,13 +75,90 @@ async function botSendPhoto(token, chatId, photo, caption, videoId) {
           {
             text: '▶️ Play Video',
             web_app: {
-              url: videoUrl
+              url: `${MINI_APP_URL}?video=${encodeURIComponent(videoId)}`
             }
           }
         ]
       ]
     }
   });
+}
+
+// =====================================
+// PERMANENT VIDEO AUTO DELETE WORKER
+// =====================================
+
+let deletionWorkerRunning = false;
+
+async function processDueDeletions() {
+  if (deletionWorkerRunning) return;
+
+  deletionWorkerRunning = true;
+
+  try {
+    const result = await pool.query(`
+      SELECT id, chat_id, message_id
+      FROM scheduled_deletions
+      WHERE delete_at <= NOW()
+      ORDER BY delete_at ASC
+      LIMIT 50
+    `);
+
+    for (const item of result.rows) {
+      try {
+        await deleteTelegramMessage(
+          item.chat_id,
+          Number(item.message_id)
+        );
+
+        await pool.query(
+          `DELETE FROM scheduled_deletions WHERE id = $1`,
+          [item.id]
+        );
+
+        console.log(
+          `Scheduled video message deleted: ${item.message_id}`
+        );
+
+      } catch (error) {
+        console.error(
+          `Scheduled deletion failed for ${item.message_id}:`,
+          error.message
+        );
+
+        await pool.query(
+          `
+          UPDATE scheduled_deletions
+          SET
+            attempts = attempts + 1,
+            last_error = $2,
+            delete_at = NOW() + INTERVAL '1 minute'
+          WHERE id = $1
+          `,
+          [item.id, String(error.message).slice(0, 1000)]
+        );
+      }
+    }
+
+  } catch (error) {
+    console.error(
+      'Deletion worker database error:',
+      error.message
+    );
+
+  } finally {
+    deletionWorkerRunning = false;
+  }
+}
+
+function startDeletionWorker() {
+  console.log('Permanent video deletion worker started');
+
+  processDueDeletions();
+
+  setInterval(() => {
+    processDueDeletions();
+  }, 15000);
 }
 
 // Health check
@@ -176,7 +248,10 @@ app.get('/api/videos/:id/thumbnail', async (req, res) => {
       imageResponse.headers.get('content-type') || 'image/jpeg'
     );
 
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader(
+      'Cache-Control',
+      'no-cache, no-store, must-revalidate'
+    );
 
     return res.send(imageBuffer);
 
@@ -225,7 +300,7 @@ app.post('/api/ads/complete', async (req, res) => {
   }
 });
 
-// Deliver video to Telegram
+// Deliver video and save permanent deletion schedule
 app.post('/api/videos/deliver', async (req, res) => {
   const { userId, videoId, chatId } = req.body;
 
@@ -262,11 +337,60 @@ app.post('/api/videos/deliver', async (req, res) => {
       });
     }
 
+    // Send video to Telegram
     const message = await sendVideoToTelegram(
       chatId,
       video.file_id,
       'আপনার ভিডিও প্রস্তুত! ৩০ মিনিট পর ভিডিওটি মুছে যাবে।'
     );
+
+    // Save deletion schedule permanently in PostgreSQL
+    try {
+      await pool.query(
+        `
+        INSERT INTO scheduled_deletions (
+          chat_id,
+          message_id,
+          delete_at
+        )
+        VALUES (
+          $1,
+          $2,
+          NOW() + INTERVAL '30 minutes'
+        )
+        ON CONFLICT (chat_id, message_id)
+        DO UPDATE SET
+          delete_at = EXCLUDED.delete_at,
+          attempts = 0,
+          last_error = NULL
+        `,
+        [
+          String(chatId),
+          message.message_id
+        ]
+      );
+
+    } catch (scheduleError) {
+      console.error(
+        'Could not save deletion schedule:',
+        scheduleError.message
+      );
+
+      // Avoid leaving an unscheduled video message
+      try {
+        await deleteTelegramMessage(
+          chatId,
+          message.message_id
+        );
+      } catch (cleanupError) {
+        console.error(
+          'Emergency video cleanup failed:',
+          cleanupError.message
+        );
+      }
+
+      throw scheduleError;
+    }
 
     try {
       await recordAdminUnlock();
@@ -277,24 +401,14 @@ app.post('/api/videos/deliver', async (req, res) => {
       );
     }
 
-    setTimeout(async () => {
-      try {
-        await deleteTelegramMessage(
-          chatId,
-          message.message_id
-        );
-
-        console.log('Video message deleted');
-
-      } catch (error) {
-        console.error('Delete failed:', error.message);
-      }
-    }, DELETE_AFTER_MS);
+    // Wake the worker to check scheduled tasks
+    processDueDeletions();
 
     return res.json({
       ok: true,
       messageId: message.message_id,
-      deleteAfterMinutes: 30
+      deleteAfterMinutes: 30,
+      deletionScheduled: true
     });
 
   } catch (error) {
@@ -427,7 +541,6 @@ async function startBot() {
 
           const video = matchingVideo.rows[0];
 
-          // Save thumbnail in database
           await pool.query(
             `
             UPDATE videos
@@ -437,7 +550,6 @@ async function startBot() {
             [largestPhoto.file_id, video.id]
           );
 
-          // Find registered bot users
           const usersResult = await pool.query(
             `SELECT user_id, chat_id FROM bot_users`
           );
@@ -445,7 +557,6 @@ async function startBot() {
           let sentCount = 0;
           let failedCount = 0;
 
-          // Broadcast thumbnail with Play Video button
           for (const user of usersResult.rows) {
             try {
               await botSendPhoto(
@@ -544,58 +655,4 @@ async function startBot() {
             continue;
           }
 
-          const largestPhoto =
-            post.photo[post.photo.length - 1];
-
-          const matchingVideo = await pool.query(
-            `
-            SELECT id, title
-            FROM videos
-            WHERE LOWER(TRIM(title)) = $1
-            LIMIT 1
-            `,
-            [photoCaption]
-          );
-
-          if (matchingVideo.rows.length > 0) {
-            const video = matchingVideo.rows[0];
-
-            await pool.query(
-              `
-              UPDATE videos
-              SET thumbnail_file_id = $1
-              WHERE id = $2
-              `,
-              [largestPhoto.file_id, video.id]
-            );
-
-            console.log(
-              'Custom thumbnail linked:',
-              video.title
-            );
-
-          } else {
-            console.log(
-              'No matching video for photo caption:',
-              post.caption
-            );
-          }
-        }
-      }
-
-    } catch (error) {
-      console.error('Bot error:', error.message);
-
-      await new Promise(resolve =>
-        setTimeout(resolve, 5000)
-      );
-    }
-  }
-}
-
-// Start server and Telegram bot
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-  startBot();
-});
-
+          cons
