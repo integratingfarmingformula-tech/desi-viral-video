@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import AdminApp from "./admin";
@@ -9,13 +8,13 @@ function App() {
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     if (window.Telegram?.WebApp) {
       window.Telegram.WebApp.ready();
       window.Telegram.WebApp.expand();
     }
-
     loadVideos();
   }, []);
 
@@ -32,12 +31,18 @@ function App() {
 
       const data = await response.json();
       setVideos(data.videos || []);
-    } catch {
-      setError("ভিডিও লোড হচ্ছে না। আবার চেষ্টা করুন।");
+    } catch (err) {
+      setError(err.message || "আবার চেষ্টা করুন");
     } finally {
       setLoading(false);
     }
   }
+
+  const filteredVideos = videos.filter(video =>
+    (video.title || "")
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
 
   const styles = {
     page: {
@@ -56,15 +61,23 @@ function App() {
       color: "#06b6d4",
       fontSize: "30px"
     },
-    subtitle: {
-      color: "#cbd5e1"
-    },
     welcome: {
       background: "#1e293b",
       padding: "22px",
       borderRadius: "16px",
       textAlign: "center",
-      marginBottom: "28px"
+      marginBottom: "25px"
+    },
+    search: {
+      width: "100%",
+      padding: "15px",
+      boxSizing: "border-box",
+      borderRadius: "12px",
+      border: "1px solid #334155",
+      background: "#1e293b",
+      color: "white",
+      fontSize: "16px",
+      marginBottom: "20px"
     },
     grid: {
       display: "grid",
@@ -79,13 +92,13 @@ function App() {
     },
     thumbnail: {
       width: "100%",
-      height: "145px",
+      height: "160px",
       objectFit: "cover",
       display: "block",
       background: "#334155"
     },
     content: {
-      padding: "12px"
+      padding: "14px"
     },
     button: {
       width: "100%",
@@ -94,7 +107,8 @@ function App() {
       color: "white",
       border: "none",
       borderRadius: "9px",
-      fontWeight: "bold"
+      fontWeight: "bold",
+      marginTop: "10px"
     },
     message: {
       textAlign: "center",
@@ -107,15 +121,24 @@ function App() {
     <main style={styles.page}>
       <header style={styles.header}>
         <h1 style={styles.title}>Desi Viral Video</h1>
-        <p style={styles.subtitle}>
-          Video Library
-        </p>
+        <p>Video Library</p>
       </header>
 
       <section style={styles.welcome}>
         <h2>Welcome!</h2>
-        <p>আপনার পছন্দের ভিডিও বেছে নিন।</p>
+        <p>আপনার পছন্দের ভিডিও খুঁজে নিন।</p>
       </section>
+
+      <input
+        style={styles.search}
+        placeholder="🔎 ভিডিও খুঁজুন..."
+        value={search}
+        onChange={e => setSearch(e.target.value)}
+      />
+
+      <button style={styles.button} onClick={loadVideos}>
+        🔄 Refresh Videos
+      </button>
 
       <h2>ভিডিও লাইব্রেরি</h2>
 
@@ -124,22 +147,15 @@ function App() {
       )}
 
       {error && (
-        <div style={styles.message}>
-          <p>{error}</p>
-          <button style={styles.button} onClick={loadVideos}>
-            আবার চেষ্টা করুন
-          </button>
-        </div>
+        <p style={styles.message}>{error}</p>
       )}
 
-      {!loading && !error && videos.length === 0 && (
-        <p style={styles.message}>
-          এখনো কোনো ভিডিও পাওয়া যায়নি।
-        </p>
+      {!loading && !error && filteredVideos.length === 0 && (
+        <p style={styles.message}>কোনো ভিডিও পাওয়া যায়নি।</p>
       )}
 
       <section style={styles.grid}>
-        {videos.map(video => (
+        {filteredVideos.map(video => (
           <article key={video.id} style={styles.card}>
             {video.thumbnailUrl && (
               <img
@@ -152,6 +168,21 @@ function App() {
 
             <div style={styles.content}>
               <h3>{video.title}</h3>
+
+              {video.videoUrl && (
+                <button
+                  style={styles.button}
+                  onClick={() =>
+                    window.open(
+                      video.videoUrl,
+                      "_blank",
+                      "noopener,noreferrer"
+                    )
+                  }
+                >
+                  ▶ ভিডিও দেখুন
+                </button>
+              )}
             </div>
           </article>
         ))}
