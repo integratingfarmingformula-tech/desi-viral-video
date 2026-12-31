@@ -655,4 +655,47 @@ async function startBot() {
             continue;
           }
 
-          cons
+          
+const matchingVideo = await pool.query(
+  `
+  SELECT id, title
+  FROM videos
+  WHERE LOWER(TRIM(title)) = $1
+  LIMIT 1
+  `,
+  [photoCaption]
+);
+
+if (matchingVideo.rows.length === 0) {
+  console.log('No matching video found:', post.caption);
+  continue;
+}
+
+const video = matchingVideo.rows[0];
+const largestPhoto = post.photo[post.photo.length - 1];
+
+await pool.query(
+  `
+  UPDATE videos
+  SET thumbnail_file_id = $1
+  WHERE id = $2
+  `,
+  [largestPhoto.file_id, video.id]
+);
+
+console.log('Channel thumbnail updated:', video.title);
+}
+}
+} catch (error) {
+  console.error('Bot polling error:', error.message);
+
+  await new Promise(resolve => setTimeout(resolve, 5000));
+}
+}
+}
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+  startDeletionWorker();
+  startBot();
+});
